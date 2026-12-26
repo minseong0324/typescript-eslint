@@ -35,6 +35,8 @@ type ClassMemberDeclaration =
 
 /** A type written inside a return type, such as the element type of `T[]`. */
 interface TypeComponent {
+  /** Whether the callers of the function can assign a value to it. */
+  isWritable?: boolean;
   /** Reads the same position of a returned type, if the type has one. */
   read: (type: ts.Type) => ts.Type | undefined;
   typeNode: TSESTree.TypeNode;
@@ -529,14 +531,11 @@ export default createRule<Options, MessageIds>({
 
         case AST_NODE_TYPES.TSTypeLiteral:
           return typeNode.members.flatMap(member => {
-            // The callers can assign any value of its type to a property that
-            // is not `readonly`, and `undefined` is always allowed for an
-            // optional property.
+            // `undefined` is always allowed for an optional property.
             if (
               member.type !== AST_NODE_TYPES.TSPropertySignature ||
               member.computed ||
               member.optional ||
-              !member.readonly ||
               member.typeAnnotation == null
             ) {
               return [];
@@ -549,6 +548,7 @@ export default createRule<Options, MessageIds>({
 
             return [
               {
+                isWritable: !member.readonly,
                 read: (type): ts.Type | undefined =>
                   getTypeOfPropertyOfName(checker, type, name),
                 typeNode: member.typeAnnotation.typeAnnotation,
@@ -680,7 +680,13 @@ export default createRule<Options, MessageIds>({
         } else if (widerMembers.length === 0) {
           // Narrowing one of two equivalent members would not narrow the union
           // either.
-          checkTypeNode(member.typeNode, acceptedTypes, false, literalTests);
+          checkTypeNode(
+            member.typeNode,
+            acceptedTypes,
+            false,
+            literalTests,
+            false,
+          );
         }
       }
     }
@@ -695,12 +701,18 @@ export default createRule<Options, MessageIds>({
       );
     }
 
-    function containsCheckedType(typeNode: TSESTree.TypeNode): boolean {
+    function containsCheckedType(
+      typeNode: TSESTree.TypeNode,
+      isWritable: boolean,
+    ): boolean {
       return (
-        typeNode.type === AST_NODE_TYPES.TSUnionType ||
+        (!isWritable && typeNode.type === AST_NODE_TYPES.TSUnionType) ||
         (checkWiderTypes === true && isWiderTypeKeyword(typeNode)) ||
         getComponents(typeNode).some(component =>
-          containsCheckedType(component.typeNode),
+          containsCheckedType(
+            component.typeNode,
+            isWritable || component.isWritable === true,
+          ),
         )
       );
     }
@@ -771,9 +783,14 @@ export default createRule<Options, MessageIds>({
       returnedTypes: readonly ts.Type[],
       isAwaited: boolean,
       literalTests: LiteralTests | undefined,
+      isWritable: boolean,
     ): void {
       if (typeNode.type === AST_NODE_TYPES.TSUnionType) {
-        checkUnion(typeNode, returnedTypes, isAwaited, literalTests);
+        // The callers can assign any member of the union to a property that
+        // is not `readonly`.
+        if (!isWritable) {
+          checkUnion(typeNode, returnedTypes, isAwaited, literalTests);
+        }
         return;
       }
 
@@ -790,6 +807,7 @@ export default createRule<Options, MessageIds>({
             componentTypes,
             false,
             literalTests && { ...literalTests, returned: literalTests.nested },
+            isWritable || component.isWritable === true,
           );
         }
       }
@@ -1235,7 +1253,7 @@ export default createRule<Options, MessageIds>({
         : returnType;
       if (
         typeNode == null ||
-        !containsCheckedType(typeNode) ||
+        !containsCheckedType(typeNode, false) ||
         shouldSkipFunction(node)
       ) {
         return;
@@ -1254,6 +1272,7 @@ export default createRule<Options, MessageIds>({
         checkWiderTypes === true && !hasSetter(node, () => true)
           ? getLiteralTests(returned.expressions, returned.types, node.async)
           : undefined,
+        false,
       );
     }
 

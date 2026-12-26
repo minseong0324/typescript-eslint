@@ -3092,10 +3092,16 @@ function getMode(): Promise<string> {
   return Promise.resolve('dark');
 }
     `,
-    // The callers can assign any string to a property that is not readonly.
+    // TypeScript widens a literal type in a property that is not readonly.
     `
 function getConfig(): { mode: string } {
-  return { mode: 'dark' } as const;
+  return { mode: 'dark' };
+}
+    `,
+    // The callers can assign any member of a union to such a property.
+    `
+function getConfig(): { mode: string | null; size: number } {
+  return { mode: 'dark' as const, size: 1 };
 }
     `,
     // Only types written in the return type are checked.
@@ -3832,6 +3838,58 @@ function getItems(): object[] {
           column: 22,
           data: { types: '{ id: number; }' },
           endColumn: 28,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    // Properties that are not readonly.
+    {
+      code: `
+function getConfig(): { mode: string } {
+  return { mode: 'dark' } as const;
+}
+      `,
+      errors: [
+        {
+          column: 31,
+          data: { types: '"dark"' },
+          endColumn: 37,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getConfig(mode: 'dark' | 'light'): { mode: string; size: number } {
+  return { mode, size: 1 };
+}
+      `,
+      errors: [
+        {
+          column: 53,
+          data: { types: '"dark" | "light"' },
+          endColumn: 59,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getConfig(): { theme: { mode: string } } {
+  return { theme: { mode: 'dark' as const } };
+}
+      `,
+      errors: [
+        {
+          column: 40,
+          data: { types: '"dark"' },
+          endColumn: 46,
           endLine: 2,
           line: 2,
           messageId: 'widerType',
