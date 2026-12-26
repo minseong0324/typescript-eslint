@@ -124,12 +124,15 @@ function getValue(flag: boolean): true | boolean | null {
       `,
       options: [{ checkWiderTypes: false }],
     },
-    `
+    {
+      code: `
 type BooleanResult = boolean | 'fallback';
 function getValue(flag: boolean): true | BooleanResult | null {
   return flag ? false : null;
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 declare const result: string | null;
 function getValue(): string | null {
@@ -296,12 +299,15 @@ function getName(): string | undefined {
   return value?.name;
 }
     `,
-    `
+    {
+      code: `
 type Result = string | null;
 function getValue(): Result {
   return 'value';
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 declare const values: Array<string | null>;
 function getValues(): Array<string | null> {
@@ -933,12 +939,15 @@ function createBox(): Box<string | null> {
   return { value: 'value' };
 }
     `,
-    `
+    {
+      code: `
 type Maybe<T> = T | null;
 function getValue(): Maybe<string | undefined> {
   return 'value';
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 interface Thenable {
   then: PromiseLike<string>['then'];
@@ -3141,6 +3150,102 @@ function getHeaders(): Record<string, string> {
   return {};
 }
     `,
+    // TypeScript would infer a type that does not fit the alias.
+    `
+type Mode = 'dark' | 'light';
+function getMode(): Mode {
+  return 'dark';
+}
+    `,
+    // Every member of the alias is needed.
+    `
+type Name = string | null;
+function getName(known: boolean): Name {
+  return known ? 'name' : null;
+}
+    `,
+    `
+interface Base {
+  id: string;
+}
+interface Named extends Base {
+  name: string;
+}
+type Item = Base | Named;
+declare const base: Base;
+function getItem(): Item {
+  return base;
+}
+    `,
+    // The alias can decide the type of the returned expression.
+    `
+interface Circle {
+  kind: 'circle';
+}
+interface Square {
+  kind: 'square';
+}
+type Shape = Circle | Square;
+function getShape(): Shape {
+  return { kind: 'circle' };
+}
+    `,
+    `
+type Name = string | null;
+declare function identity<T>(value: T): T;
+function getName(): Name {
+  return identity('name');
+}
+    `,
+    // Aliases that are not checked.
+    `
+enum Level {
+  Low,
+  High,
+}
+type MaybeLevel = Level | null;
+function getLevel(): MaybeLevel {
+  return Level.Low;
+}
+    `,
+    `
+interface Config {
+  mode: string;
+  size: number;
+}
+type Key = keyof Config;
+function getKey(): Key {
+  return 'mode' as const;
+}
+    `,
+    `
+type Flag = boolean;
+function getFlag(flag: true): Flag {
+  return flag;
+}
+    `,
+    `
+declare const tag: unique symbol;
+type Tag = typeof tag | null;
+function getTag(): Tag {
+  return tag;
+}
+    `,
+    `
+type Name = string | null;
+function getUser(name: string): { name: Name } {
+  return { name };
+}
+    `,
+    {
+      code: `
+type Name = string | null;
+function getName(): Name {
+  return 'name';
+}
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     // A getter and its setter usually share one type.
     `
 class Store {
@@ -3265,7 +3370,7 @@ function getKind(value: unknown): string {
           column: 35,
           data: {
             types:
-              '"bigint" | "boolean" | "function" | "number" | "object" | "string" | "symbol" | "undefined"',
+              '"bigint" | "boolean" | "function" | "number" | "object" | ... 3 more ...',
           },
           endColumn: 41,
           endLine: 2,
@@ -4089,6 +4194,185 @@ function getCodes(codes: Record<string, 200 | 404>): Record<string, number> {
           column: 69,
           data: { types: '200 | 404' },
           endColumn: 75,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    // References to a type alias declared as a union.
+    {
+      code: `
+type Name = string | null;
+function getName(): Name {
+  return 'name';
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: 'string' },
+          endColumn: 25,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+type Mode = 'dark' | 'light';
+function getMode(): Mode {
+  return 'dark' as const;
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: '"dark"' },
+          endColumn: 25,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+type Maybe<T> = T | null;
+function wrap<T>(value: T): Maybe<T> {
+  return value;
+}
+      `,
+      errors: [
+        {
+          column: 29,
+          data: { types: 'T' },
+          endColumn: 37,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+interface Circle {
+  kind: 'circle';
+}
+interface Square {
+  kind: 'square';
+}
+type Shape = Circle | Square;
+declare const circle: Circle;
+function getShape(): Shape {
+  return circle;
+}
+      `,
+      errors: [
+        {
+          column: 22,
+          data: { types: 'Circle' },
+          endColumn: 27,
+          endLine: 10,
+          line: 10,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+type Name = string | null;
+declare function readName(): string;
+function getName(): Name | undefined {
+  return readName();
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: 'string' },
+          endColumn: 25,
+          endLine: 4,
+          line: 4,
+          messageId: 'widerType',
+        },
+        {
+          column: 28,
+          endColumn: 37,
+          endLine: 4,
+          line: 4,
+          messageId: 'unnecessaryType',
+        },
+      ],
+    },
+    {
+      code: `
+type Name = string | null;
+async function getName(): Promise<Name> {
+  return 'name';
+}
+      `,
+      errors: [
+        {
+          column: 35,
+          data: { types: 'string' },
+          endColumn: 39,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+type Name = string | null;
+function getNames(names: string[]): Name[] {
+  return names;
+}
+      `,
+      errors: [
+        {
+          column: 37,
+          data: { types: 'string' },
+          endColumn: 41,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    // The return type cannot decide what this call returns.
+    {
+      code: `
+declare function getFlags(): readonly [true];
+function getValues(): readonly [boolean] {
+  return getFlags();
+}
+      `,
+      errors: [
+        {
+          column: 33,
+          data: { types: 'true' },
+          endColumn: 40,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    // A long list of types is cut in the message.
+    {
+      code: `
+function getDigit(digit: 0 | 1 | 2 | 3 | 4 | 5 | 6): number {
+  return digit;
+}
+      `,
+      errors: [
+        {
+          column: 54,
+          data: { types: '0 | 1 | 2 | 3 | 4 | ... 2 more ...' },
+          endColumn: 60,
           endLine: 2,
           line: 2,
           messageId: 'widerType',

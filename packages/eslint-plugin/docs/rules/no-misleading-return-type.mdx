@@ -85,6 +85,8 @@ It reports `string` when TypeScript would infer a union of literal types, or a l
 
 The rule also reports these types in a property that is not `readonly`: `string` in `{ mode: string }` for a returned `{ mode: 'dark' as const }`.
 
+It reports a reference to a type alias declared as a union when the type that TypeScript would infer fits the union without one of its members: `Name` for `type Name = string | null` in a function that only returns strings.
+
 <Tabs>
 <TabItem value="❌ Incorrect">
 
@@ -150,6 +152,7 @@ As exceptions, `Array`, `ReadonlyArray`, and `ArrayLike` are also compared with 
 With `checkWiderTypes`, the rule does not report `number` for `count && 1`, which TypeScript types as `0 | 1` but which also evaluates to `NaN`.
 It does not report a type inside an object or array literal that is only a literal type because of the return type, such as `true` in `[true]` for a `[boolean]` return type.
 It does not check a getter that has a setter.
+It does not report a reference to a type alias when the return type can decide the type of a returned expression, as it can for an object literal or a call of a generic function.
 
 The rule does not report when a returned expression is `any` or `unknown`.
 It also does not report when TypeScript infers the type of a returned expression from the return type, as it does for `[]` or `new Set()`.

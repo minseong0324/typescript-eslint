@@ -50,6 +50,7 @@ interface TypeComponent {
 type LiteralTest = (type: ts.Type, typeNode: TSESTree.TypeNode) => boolean;
 
 interface LiteralTests {
+  dependsOnReturnType: boolean;
   /** For a type inside the return type, such as an array element type. */
   nested: LiteralTest;
   /** For the type that the function returns. */
@@ -86,7 +87,7 @@ export default createRule<Options, MessageIds>({
           checkWiderTypes: {
             type: 'boolean',
             description:
-              'Whether to report `string`, `number`, `bigint`, `boolean`, and `object` when every returned expression has a narrower type.',
+              'Whether to report types that are wider than the type that TypeScript would infer without the return type.',
           },
         },
       },
@@ -789,12 +790,81 @@ export default createRule<Options, MessageIds>({
       );
     }
 
+    // `boolean` and `keyof T` are unions too, but no alias lists their members.
+    function isUnionAlias(typeNode: TSESTree.TypeNode): boolean {
+      if (typeNode.type !== AST_NODE_TYPES.TSTypeReference) {
+        return false;
+      }
+
+      const type = services.getTypeAtLocation(typeNode);
+
+      return (
+        type.isUnion() &&
+        // An enum is a union of its members.
+        !type.types.some(part =>
+          tsutils.isTypeFlagSet(part, ts.TypeFlags.EnumLiteral),
+        ) &&
+        (type.aliasSymbol?.getDeclarations() ?? []).some(
+          declaration =>
+            ts.isTypeAliasDeclaration(declaration) &&
+            ts.isUnionTypeNode(declaration.type),
+        )
+      );
+    }
+
+    /**
+     * Reports a reference to a type alias of a union when TypeScript would
+     * infer a type that fits the union without one of its members.
+     */
+    function checkUnionAlias(
+      typeNode: TSESTree.TypeNode,
+      returnedTypes: readonly ts.Type[],
+      isAwaited: boolean,
+      literalTests: LiteralTests,
+    ): void {
+      // The union can decide the type of a returned expression. TypeScript
+      // also widens a `unique symbol`, which the literal tests do not cover.
+      if (
+        literalTests.dependsOnReturnType ||
+        returnedTypes.some(tsutils.isUniqueESSymbolType)
+      ) {
+        return;
+      }
+
+      const declaredType = getResolvedType(
+        services.getTypeAtLocation(typeNode),
+        isAwaited,
+      );
+      const inferredTypes = returnedTypes.map(type =>
+        literalTests.returned(type, typeNode)
+          ? type
+          : checker.getBaseTypeOfLiteralType(type),
+      );
+      const isUnused = (member: ts.Type): boolean =>
+        inferredTypes.every(
+          type =>
+            !checker.isTypeAssignableTo(type, member) &&
+            !checker.isTypeAssignableTo(member, type),
+        );
+
+      if (
+        inferredTypes.every(type =>
+          checker.isTypeAssignableTo(type, declaredType),
+        ) &&
+        tsutils.unionConstituents(declaredType).some(isUnused)
+      ) {
+        reportWiderType(typeNode, inferredTypes);
+      }
+    }
+
     function containsCheckedType(
       typeNode: TSESTree.TypeNode,
       isWritable: boolean,
     ): boolean {
       return (
-        (!isWritable && typeNode.type === AST_NODE_TYPES.TSUnionType) ||
+        (!isWritable &&
+          (typeNode.type === AST_NODE_TYPES.TSUnionType ||
+            (checkWiderTypes === true && isUnionAlias(typeNode)))) ||
         (checkWiderTypes === true && isWiderTypeKeyword(typeNode)) ||
         getComponents(typeNode).some(component =>
           containsCheckedType(
@@ -809,12 +879,19 @@ export default createRule<Options, MessageIds>({
       typeNode: TSESTree.TypeNode,
       returnedTypes: readonly ts.Type[],
     ): void {
-      const names = returnedTypes.map(type => checker.typeToString(type));
+      const names = [
+        ...new Set(returnedTypes.map(type => checker.typeToString(type))),
+      ];
+      // A long list is cut as TypeScript cuts a long union.
+      const shown =
+        names.length > 5
+          ? [...names.slice(0, 5), `... ${names.length - 5} more ...`]
+          : names;
 
       context.report({
         node: typeNode,
         messageId: 'widerType',
-        data: { types: [...new Set(names)].join(' | ') },
+        data: { types: shown.join(' | ') },
       });
     }
 
@@ -884,6 +961,11 @@ export default createRule<Options, MessageIds>({
 
       if (literalTests != null && isWiderTypeKeyword(typeNode)) {
         checkWiderType(typeNode, returnedTypes, literalTests.returned);
+        return;
+      }
+
+      if (literalTests != null && !isWritable && isUnionAlias(typeNode)) {
+        checkUnionAlias(typeNode, returnedTypes, isAwaited, literalTests);
         return;
       }
 
@@ -964,6 +1046,14 @@ export default createRule<Options, MessageIds>({
         : services.getTypeAtLocation(node);
     }
 
+    // The return type can decide what a generic call returns.
+    function isGenericCall(node: TSESTree.CallExpression): boolean {
+      return (
+        checker.getResolvedSignature(services.esTreeNodeToTSNodeMap.get(node))
+          ?.declaration?.typeParameters != null
+      );
+    }
+
     /**
      * Whether an expression gives the function one of the literal types as a
      * type that TypeScript does not widen when it infers a return type. It
@@ -1018,13 +1108,8 @@ export default createRule<Options, MessageIds>({
       }
 
       switch (node.type) {
-        // The return type can decide what a generic call returns.
         case AST_NODE_TYPES.CallExpression:
-          return (
-            checker.getResolvedSignature(
-              services.esTreeNodeToTSNodeMap.get(node),
-            )?.declaration?.typeParameters == null
-          );
+          return !isGenericCall(node);
 
         case AST_NODE_TYPES.Identifier:
         case AST_NODE_TYPES.MemberExpression: {
@@ -1076,6 +1161,9 @@ export default createRule<Options, MessageIds>({
         case AST_NODE_TYPES.AwaitExpression:
           return isContextuallyTyped(node.argument);
 
+        case AST_NODE_TYPES.CallExpression:
+          return isGenericCall(node);
+
         case AST_NODE_TYPES.Identifier:
         case AST_NODE_TYPES.Literal:
         case AST_NODE_TYPES.MemberExpression:
@@ -1123,6 +1211,7 @@ export default createRule<Options, MessageIds>({
       }
 
       return {
+        dependsOnReturnType,
         nested: (type, typeNode) =>
           isTrusted(type) &&
           !(dependsOnReturnType && isLiteralContext(typeNode)),

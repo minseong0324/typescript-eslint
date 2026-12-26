@@ -6,7 +6,7 @@
     "additionalProperties": false,
     "properties": {
       "checkWiderTypes": {
-        "description": "Whether to report `string`, `number`, `bigint`, `boolean`, and `object` when every returned expression has a narrower type.",
+        "description": "Whether to report types that are wider than the type that TypeScript would infer without the return type.",
         "type": "boolean"
       }
     },
@@ -19,7 +19,7 @@
 
 type Options = [
   {
-    /** Whether to report `string`, `number`, `bigint`, `boolean`, and `object` when every returned expression has a narrower type. */
+    /** Whether to report types that are wider than the type that TypeScript would infer without the return type. */
     checkWiderTypes?: boolean;
   },
 ];
