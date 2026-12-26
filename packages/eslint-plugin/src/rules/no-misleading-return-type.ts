@@ -15,6 +15,7 @@ import {
   hasOverloadSignatures,
   isNullableType,
   isPromiseLike,
+  isPropertyReadonlyInType,
   isSymbolFromDefaultLibrary,
   isTypeAnyType,
   isTypeNeverType,
@@ -38,7 +39,7 @@ interface TypeComponent {
   /** Whether the callers of the function can assign a value to it. */
   isWritable?: boolean;
   /** Reads the same position of a returned type, if the type has one. */
-  read: (type: ts.Type) => ts.Type | undefined;
+  read: (type: ts.Type) => ts.Type | ts.Type[] | undefined;
   typeNode: TSESTree.TypeNode;
 }
 
@@ -489,6 +490,90 @@ export default createRule<Options, MessageIds>({
       }));
     }
 
+    function getPropertyTypes(type: ts.Type): ts.Type[] | undefined {
+      const types = [
+        ...type
+          .getProperties()
+          .map(property => checker.getTypeOfSymbol(property)),
+        ...checker.getIndexInfosOfType(type).map(info => info.type),
+      ];
+
+      return types.length > 0 ? types : undefined;
+    }
+
+    /**
+     * The types written in the type arguments of a type alias for properties
+     * of the type that the alias produces: `string` in
+     * `Readonly<{ name: string }>` and in `Record<string, string>`.
+     */
+    function getAliasComponents(
+      typeNode: TSESTree.TSTypeReference,
+    ): TypeComponent[] {
+      if (typeNode.typeArguments == null) {
+        return [];
+      }
+
+      const declaredType = services.getTypeAtLocation(typeNode);
+      const components = declaredType
+        .getProperties()
+        .flatMap((property): TypeComponent[] => {
+          const declaration = property.getDeclarations()?.[0];
+          if (
+            declaration == null ||
+            !ts.isPropertySignature(declaration) ||
+            tsutils.isSymbolFlagSet(property, ts.SymbolFlags.Optional)
+          ) {
+            return [];
+          }
+
+          // A property of another file, or of a type declared elsewhere, has
+          // no type written here that could be reported.
+          const node = services.tsNodeToESTreeNodeMap.get(declaration) as
+            TSESTree.TSPropertySignature | undefined;
+          const propertyTypeNode = node?.typeAnnotation?.typeAnnotation;
+          if (
+            propertyTypeNode == null ||
+            propertyTypeNode.range[0] < typeNode.range[0] ||
+            propertyTypeNode.range[1] > typeNode.range[1] ||
+            // The alias can give the property another type than the written one.
+            checker.getTypeOfSymbol(property) !==
+              services.getTypeAtLocation(propertyTypeNode)
+          ) {
+            return [];
+          }
+
+          return [
+            {
+              isWritable: !isPropertyReadonlyInType(
+                declaredType,
+                property,
+                checker,
+              ),
+              read: (type): ts.Type | undefined =>
+                getTypeOfPropertyOfName(checker, type, property.name),
+              typeNode: propertyTypeNode,
+            },
+          ];
+        });
+
+      const symbol = services.getSymbolAtLocation(typeNode.typeName);
+      // `Record<K, V>` gives every property the type `V`.
+      if (
+        symbol?.name === 'Record' &&
+        isSymbolFromDefaultLibrary(services.program, symbol)
+      ) {
+        components.push(
+          ...typeNode.typeArguments.params.slice(1).map(valueTypeNode => ({
+            isWritable: true,
+            read: getPropertyTypes,
+            typeNode: valueTypeNode,
+          })),
+        );
+      }
+
+      return components;
+    }
+
     function getComponents(
       typeNode: TSESTree.TypeNode | undefined,
     ): TypeComponent[] {
@@ -562,7 +647,10 @@ export default createRule<Options, MessageIds>({
             : [];
 
         case AST_NODE_TYPES.TSTypeReference:
-          return getTypeArgumentComponents(typeNode);
+          return [
+            ...getTypeArgumentComponents(typeNode),
+            ...(checkWiderTypes === true ? getAliasComponents(typeNode) : []),
+          ];
 
         default:
           return [];
@@ -572,7 +660,7 @@ export default createRule<Options, MessageIds>({
     function readComponent(
       type: ts.Type,
       read: TypeComponent['read'],
-    ): ts.Type | undefined {
+    ): ReturnType<TypeComponent['read']> {
       const componentType = read(type);
       if (componentType != null) {
         return componentType;
@@ -606,7 +694,7 @@ export default createRule<Options, MessageIds>({
           if (componentType == null) {
             return null;
           }
-          componentTypes.push(componentType);
+          componentTypes.push(...[componentType].flat());
         }
       }
 

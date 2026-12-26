@@ -139,6 +139,7 @@ function getName(): string {
 
 This rule only checks unions that are written in the return type annotation.
 It does not look inside type aliases or at their type arguments.
+With `checkWiderTypes`, it does check a type written in a type argument when the alias gives that type to a property, as `Readonly`, `Pick`, `Omit`, and `Record` do.
 It also skips function types, optional properties, and optional and rest tuple elements.
 It does not report a union member in a property that is not `readonly`, because the callers of the function can assign any value of its type to it.
 

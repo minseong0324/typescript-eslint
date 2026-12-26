@@ -3111,6 +3111,36 @@ function getMode(flag: boolean): Mode {
   return flag ? 'dark' : 'light';
 }
     `,
+    `
+interface Config {
+  readonly mode: string;
+}
+function getConfig(): Readonly<Config> {
+  return { mode: 'dark' } as const;
+}
+    `,
+    // The alias gives the property another type than the written one.
+    `
+type Keys<T> = { [K in keyof T]: K };
+function getKeys(): Keys<{ readonly mode: string }> {
+  return { mode: 'mode' } as const;
+}
+    `,
+    `
+function getConfig(): Partial<{ mode: string }> {
+  return { mode: 'dark' } as const;
+}
+    `,
+    `
+function getHeaders(): Record<string, string> {
+  return { accept: 'json' };
+}
+    `,
+    `
+function getHeaders(): Record<string, string> {
+  return {};
+}
+    `,
     // A getter and its setter usually share one type.
     `
 class Store {
@@ -3153,6 +3183,14 @@ listen((mode: 'dark' | 'light'): string => mode);
       code: `
 function getStatus(loading: boolean): string {
   return loading ? 'loading' : 'idle';
+}
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
+    {
+      code: `
+function getConfig(): Readonly<{ mode: string }> {
+  return { mode: 'dark' } as const;
 }
       `,
       options: [{ checkWiderTypes: false }],
@@ -3969,6 +4007,91 @@ register({
           endLine: 4,
           line: 4,
           messageId: 'unnecessaryType',
+        },
+      ],
+    },
+    // Types written in the type arguments of a type alias.
+    {
+      code: `
+function getConfig(): Readonly<{ mode: string }> {
+  return { mode: 'dark' } as const;
+}
+      `,
+      errors: [
+        {
+          column: 40,
+          data: { types: '"dark"' },
+          endColumn: 46,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getConfig(): Pick<{ mode: string; size: number }, 'mode'> {
+  return { mode: 'dark' } as const;
+}
+      `,
+      errors: [
+        {
+          column: 36,
+          data: { types: '"dark"' },
+          endColumn: 42,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getConfig(): Readonly<{ mode: string | null }> {
+  return { mode: 'dark' };
+}
+      `,
+      errors: [
+        {
+          column: 49,
+          endColumn: 53,
+          endLine: 2,
+          line: 2,
+          messageId: 'unnecessaryType',
+        },
+      ],
+    },
+    {
+      code: `
+function getHeaders(): Record<string, string> {
+  return { accept: 'json', encoding: 'gzip' } as const;
+}
+      `,
+      errors: [
+        {
+          column: 39,
+          data: { types: '"json" | "gzip"' },
+          endColumn: 45,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getCodes(codes: Record<string, 200 | 404>): Record<string, number> {
+  return codes;
+}
+      `,
+      errors: [
+        {
+          column: 69,
+          data: { types: '200 | 404' },
+          endColumn: 75,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
         },
       ],
     },
