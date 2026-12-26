@@ -1,10 +1,25 @@
 
 # SCHEMA:
 
-[]
+[
+  {
+    "additionalProperties": false,
+    "properties": {
+      "checkWiderTypes": {
+        "description": "Whether to report `string`, `number`, `bigint`, `boolean`, and `object` when every returned expression has a narrower type.",
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  }
+]
 
 
 # TYPES:
 
-/** No options declared */
-type Options = [];
+type Options = [
+  {
+    /** Whether to report `string`, `number`, `bigint`, `boolean`, and `object` when every returned expression has a narrower type. */
+    checkWiderTypes?: boolean;
+  },
+];

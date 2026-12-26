@@ -37,3 +37,50 @@ function getStatuses(): string[] {
 function getUser(): { readonly name: string } {
   return { name: 'user' };
 }
+
+Incorrect
+Options: { "checkWiderTypes": true }
+
+function getStatus(loading: boolean): string {
+                                      ~~~~~~ Every returned expression has a narrower type than this: "idle" | "loading".
+  return loading ? 'loading' : 'idle';
+}
+
+function getCode(ok: boolean): number {
+                               ~~~~~~ Every returned expression has a narrower type than this: 200 | 404.
+  return ok ? 200 : 404;
+}
+
+function getLabel(visible: boolean): string | null {
+                                     ~~~~~~ Every returned expression has a narrower type than this: "shown".
+  return visible ? 'shown' : null;
+}
+
+function getOptions(): object {
+                       ~~~~~~ Every returned expression has a narrower type than this: { retry: boolean; }.
+  return { retry: true };
+}
+
+Correct
+Options: { "checkWiderTypes": true }
+
+function getStatus(loading: boolean): 'loading' | 'idle' {
+  return loading ? 'loading' : 'idle';
+}
+
+function getCode(ok: boolean): 200 | 404 {
+  return ok ? 200 : 404;
+}
+
+function getLabel(visible: boolean): 'shown' | null {
+  return visible ? 'shown' : null;
+}
+
+function getOptions(): { retry: boolean } {
+  return { retry: true };
+}
+
+// TypeScript infers `string` for this function as well.
+function getName(): string {
+  return 'name';
+}

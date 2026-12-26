@@ -40,7 +40,28 @@ interface TypeComponent {
   typeNode: TSESTree.TypeNode;
 }
 
-export default createRule({
+/**
+ * Tells whether TypeScript would keep a returned literal type if it inferred
+ * the return type, instead of widening it as it widens `'a'` to `string`.
+ */
+type LiteralTest = (type: ts.Type, typeNode: TSESTree.TypeNode) => boolean;
+
+interface LiteralTests {
+  /** For a type inside the return type, such as an array element type. */
+  nested: LiteralTest;
+  /** For the type that the function returns. */
+  returned: LiteralTest;
+}
+
+export type Options = [
+  {
+    checkWiderTypes?: boolean;
+  },
+];
+
+export type MessageIds = 'unnecessaryType' | 'widerType';
+
+export default createRule<Options, MessageIds>({
   name: 'no-misleading-return-type',
   meta: {
     type: 'suggestion',
@@ -51,17 +72,36 @@ export default createRule({
     },
     messages: {
       unnecessaryType: 'No returned expression requires this type.',
+      widerType:
+        'Every returned expression has a narrower type than this: {{types}}.',
     },
-    schema: [],
+    schema: [
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          checkWiderTypes: {
+            type: 'boolean',
+            description:
+              'Whether to report `string`, `number`, `bigint`, `boolean`, and `object` when every returned expression has a narrower type.',
+          },
+        },
+      },
+    ],
   },
   // eslint-disable-next-line @typescript-eslint/no-deprecated -- For compatibility with ESLint 8, see #12842
-  defaultOptions: [],
-  create(context) {
+  defaultOptions: [{ checkWiderTypes: true }],
+  create(context, [{ checkWiderTypes }]) {
     const services = getParserServices(context);
     const checker = services.program.getTypeChecker();
+    const compilerOptions = services.program.getCompilerOptions();
     const isNoUncheckedIndexedAccess = tsutils.isCompilerOptionEnabled(
-      services.program.getCompilerOptions(),
+      compilerOptions,
       'noUncheckedIndexedAccess',
+    );
+    const isStrictNullChecks = tsutils.isStrictCompilerOptionEnabled(
+      compilerOptions,
+      'strictNullChecks',
     );
 
     // Interfaces that a type can satisfy without being an instance of them:
@@ -298,7 +338,7 @@ export default createRule({
     function getReturnedTypes(
       node: FunctionNode,
       typeNode: TSESTree.TypeNode,
-    ): ts.Type[] | null {
+    ): { expressions: TSESTree.Expression[]; types: ts.Type[] } | null {
       const expressions: TSESTree.Expression[] = [];
       let canCompleteWithoutValue = false;
       if (node.body.type === AST_NODE_TYPES.BlockStatement) {
@@ -360,9 +400,11 @@ export default createRule({
         );
       }
 
-      return getConstituents(
+      const types = getConstituents(
         returnedTypes.map(type => getResolvedType(type, node.async)),
       );
+
+      return types && { expressions, types };
     }
 
     function getArrayElementType(type: ts.Type): ts.Type | undefined {
@@ -575,6 +617,7 @@ export default createRule({
       unionNode: TSESTree.TSUnionType,
       returnedTypes: readonly ts.Type[],
       isAwaited: boolean,
+      literalTests: LiteralTests | undefined,
     ): void {
       const members = getUnionMembers(unionNode).map(typeNode => ({
         type: getResolvedType(services.getTypeAtLocation(typeNode), isAwaited),
@@ -637,18 +680,86 @@ export default createRule({
         } else if (widerMembers.length === 0) {
           // Narrowing one of two equivalent members would not narrow the union
           // either.
-          checkTypeNode(member.typeNode, acceptedTypes);
+          checkTypeNode(member.typeNode, acceptedTypes, false, literalTests);
         }
       }
     }
 
-    function containsUnion(typeNode: TSESTree.TypeNode): boolean {
+    function isWiderTypeKeyword(typeNode: TSESTree.TypeNode): boolean {
+      return (
+        typeNode.type === AST_NODE_TYPES.TSBigIntKeyword ||
+        typeNode.type === AST_NODE_TYPES.TSBooleanKeyword ||
+        typeNode.type === AST_NODE_TYPES.TSNumberKeyword ||
+        typeNode.type === AST_NODE_TYPES.TSObjectKeyword ||
+        typeNode.type === AST_NODE_TYPES.TSStringKeyword
+      );
+    }
+
+    function containsCheckedType(typeNode: TSESTree.TypeNode): boolean {
       return (
         typeNode.type === AST_NODE_TYPES.TSUnionType ||
+        (checkWiderTypes === true && isWiderTypeKeyword(typeNode)) ||
         getComponents(typeNode).some(component =>
-          containsUnion(component.typeNode),
+          containsCheckedType(component.typeNode),
         )
       );
+    }
+
+    function reportWiderType(
+      typeNode: TSESTree.TypeNode,
+      returnedTypes: readonly ts.Type[],
+    ): void {
+      const names = returnedTypes.map(type => checker.typeToString(type));
+
+      context.report({
+        node: typeNode,
+        messageId: 'widerType',
+        data: { types: [...new Set(names)].join(' | ') },
+      });
+    }
+
+    /**
+     * Reports `string`, `number`, `bigint`, `boolean` and `object` when
+     * TypeScript would infer a narrower type from the returned types.
+     */
+    function checkWiderType(
+      typeNode: TSESTree.TypeNode,
+      returnedTypes: readonly ts.Type[],
+      keepsLiteral: LiteralTest,
+    ): void {
+      const declaredType = services.getTypeAtLocation(typeNode);
+      if (typeNode.type === AST_NODE_TYPES.TSObjectKeyword) {
+        const isNarrower = returnedTypes.every(returnedType => {
+          const type =
+            checker.getBaseConstraintOfType(returnedType) ?? returnedType;
+
+          return (
+            checker.isTypeAssignableTo(type, declaredType) &&
+            !checker.isTypeAssignableTo(declaredType, type)
+          );
+        });
+        if (isNarrower) {
+          reportWiderType(typeNode, returnedTypes);
+        }
+        return;
+      }
+
+      const isNarrower = returnedTypes.every(
+        type =>
+          tsutils.isTypeFlagSet(type, ts.TypeFlags.Literal) &&
+          checker.getBaseTypeOfLiteralType(type) === declaredType &&
+          keepsLiteral(type, typeNode),
+      );
+      // `true` and `false` together are `boolean`.
+      if (
+        isNarrower &&
+        !(
+          returnedTypes.some(tsutils.isTrueLiteralType) &&
+          returnedTypes.some(tsutils.isFalseLiteralType)
+        )
+      ) {
+        reportWiderType(typeNode, returnedTypes);
+      }
     }
 
     /**
@@ -658,19 +769,259 @@ export default createRule({
     function checkTypeNode(
       typeNode: TSESTree.TypeNode,
       returnedTypes: readonly ts.Type[],
-      isAwaited = false,
+      isAwaited: boolean,
+      literalTests: LiteralTests | undefined,
     ): void {
       if (typeNode.type === AST_NODE_TYPES.TSUnionType) {
-        checkUnion(typeNode, returnedTypes, isAwaited);
+        checkUnion(typeNode, returnedTypes, isAwaited, literalTests);
+        return;
+      }
+
+      if (literalTests != null && isWiderTypeKeyword(typeNode)) {
+        checkWiderType(typeNode, returnedTypes, literalTests.returned);
         return;
       }
 
       for (const component of getComponents(typeNode)) {
         const componentTypes = getComponentTypes(returnedTypes, component.read);
         if (componentTypes != null) {
-          checkTypeNode(component.typeNode, componentTypes);
+          checkTypeNode(
+            component.typeNode,
+            componentTypes,
+            false,
+            literalTests && { ...literalTests, returned: literalTests.nested },
+          );
         }
       }
+    }
+
+    function isFreshLiteral(type: ts.Type): boolean {
+      return tsutils.isFreshableType(type) && type.freshType === type;
+    }
+
+    /**
+     * The expressions that an expression can evaluate to: the branches of
+     * `a ? b : c`, or the operands of `a || b`.
+     */
+    function getResultExpressions(
+      node: TSESTree.Expression,
+    ): TSESTree.Expression[] {
+      switch (node.type) {
+        case AST_NODE_TYPES.ConditionalExpression:
+          return [
+            ...getResultExpressions(node.consequent),
+            ...getResultExpressions(node.alternate),
+          ];
+
+        case AST_NODE_TYPES.LogicalExpression:
+          return [
+            ...getResultExpressions(node.left),
+            ...getResultExpressions(node.right),
+          ];
+
+        case AST_NODE_TYPES.TSNonNullExpression:
+        case AST_NODE_TYPES.TSSatisfiesExpression:
+          return getResultExpressions(node.expression);
+
+        default:
+          return [node];
+      }
+    }
+
+    /**
+     * The type that a variable or a property was declared with. An index
+     * signature declares the type of a property that has no declaration.
+     * Returns `undefined` when the property is not known.
+     */
+    function getDeclaredType(
+      node: TSESTree.Identifier | TSESTree.MemberExpression,
+    ): ts.Type | undefined {
+      if (node.type === AST_NODE_TYPES.MemberExpression && node.computed) {
+        const name = getStaticMemberAccessValue(node, context);
+        if (typeof name !== 'string') {
+          return undefined;
+        }
+
+        return (
+          getTypeOfPropertyOfName(
+            checker,
+            getConstrainedTypeAtLocation(services, node.object),
+            name,
+          ) ?? services.getTypeAtLocation(node)
+        );
+      }
+
+      const symbol = services.getSymbolAtLocation(node);
+
+      return symbol
+        ? checker.getTypeOfSymbol(symbol)
+        : services.getTypeAtLocation(node);
+    }
+
+    /**
+     * Whether an expression gives the function one of the literal types as a
+     * type that TypeScript does not widen when it infers a return type. It
+     * widens the type of `'a'`, and of a `const` variable initialized with it.
+     */
+    function hasNonWideningLiteralType(
+      node: TSESTree.Expression,
+      literalTypes: readonly ts.Type[],
+      isAwaited: boolean,
+    ): boolean {
+      switch (node.type) {
+        case AST_NODE_TYPES.AwaitExpression:
+          return hasNonWideningLiteralType(
+            node.argument,
+            literalTypes,
+            isAwaited,
+          );
+
+        case AST_NODE_TYPES.ConditionalExpression:
+          return (
+            hasNonWideningLiteralType(
+              node.consequent,
+              literalTypes,
+              isAwaited,
+            ) ||
+            hasNonWideningLiteralType(node.alternate, literalTypes, isAwaited)
+          );
+
+        // The left operand only gives some of its values.
+        case AST_NODE_TYPES.LogicalExpression:
+          return hasNonWideningLiteralType(node.right, literalTypes, isAwaited);
+
+        case AST_NODE_TYPES.TSNonNullExpression:
+        case AST_NODE_TYPES.TSSatisfiesExpression:
+          return hasNonWideningLiteralType(
+            node.expression,
+            literalTypes,
+            isAwaited,
+          );
+
+        default:
+          break;
+      }
+
+      const types = tsutils
+        .unionConstituents(
+          getResolvedType(services.getTypeAtLocation(node), isAwaited),
+        )
+        .filter(type => literalTypes.includes(type));
+      if (types.length === 0) {
+        return false;
+      }
+
+      switch (node.type) {
+        // The return type can decide what a generic call returns.
+        case AST_NODE_TYPES.CallExpression:
+          return (
+            checker.getResolvedSignature(
+              services.esTreeNodeToTSNodeMap.get(node),
+            )?.declaration?.typeParameters == null
+          );
+
+        case AST_NODE_TYPES.Identifier:
+        case AST_NODE_TYPES.MemberExpression: {
+          const declaredType = getDeclaredType(node);
+          // A type that narrowing produced from `string` is widened as well.
+          const declaredTypes =
+            declaredType == null
+              ? []
+              : tsutils
+                  .unionConstituents(getResolvedType(declaredType, isAwaited))
+                  .filter(type => !isFreshLiteral(type));
+
+          return types.some(type => declaredTypes.includes(type));
+        }
+
+        case AST_NODE_TYPES.TSAsExpression:
+        case AST_NODE_TYPES.TSTypeAssertion:
+          return true;
+
+        default:
+          return false;
+      }
+    }
+
+    /**
+     * Whether TypeScript keeps the literal types of an expression that it
+     * checks against a type: `[true]` is a `[true]`, and not a `boolean[]`,
+     * when the return type is `[boolean]`.
+     */
+    function isLiteralContext(typeNode: TSESTree.TypeNode): boolean {
+      let node = typeNode;
+      while (node.parent.type === AST_NODE_TYPES.TSUnionType) {
+        node = node.parent;
+      }
+
+      return tsutils
+        .unionConstituents(services.getTypeAtLocation(node))
+        .some(type =>
+          tsutils.isTypeFlagSet(
+            type,
+            ts.TypeFlags.Literal | ts.TypeFlags.Instantiable,
+          ),
+        );
+    }
+
+    /** Whether the type of an expression can depend on the return type. */
+    function isContextuallyTyped(node: TSESTree.Expression): boolean {
+      switch (node.type) {
+        case AST_NODE_TYPES.AwaitExpression:
+          return isContextuallyTyped(node.argument);
+
+        case AST_NODE_TYPES.Identifier:
+        case AST_NODE_TYPES.Literal:
+        case AST_NODE_TYPES.MemberExpression:
+        case AST_NODE_TYPES.TSAsExpression:
+        case AST_NODE_TYPES.TSTypeAssertion:
+          return false;
+
+        default:
+          return true;
+      }
+    }
+
+    function getLiteralTests(
+      expressions: readonly TSESTree.Expression[],
+      returnedTypes: readonly ts.Type[],
+      isAwaited: boolean,
+    ): LiteralTests {
+      // Without `strictNullChecks`, `null` and `undefined` are not part of
+      // the return type that TypeScript infers.
+      const inferredTypes = isStrictNullChecks
+        ? returnedTypes
+        : returnedTypes.filter(type => !isNullableType(type));
+      // TypeScript widens the return type it infers when it is a single
+      // literal type: `() => 'a'` returns `string`.
+      const keepsReturned =
+        new Set(inferredTypes).size > 1 ||
+        expressions.some(expression =>
+          hasNonWideningLiteralType(expression, inferredTypes, isAwaited),
+        );
+      const results = expressions.flatMap(getResultExpressions);
+      const dependsOnReturnType = results.some(isContextuallyTyped);
+      // `count && 1` has the type `0 | 1`, but it also evaluates to `NaN`.
+      const hasNumberOperand = results.some(result =>
+        tsutils
+          .unionConstituents(services.getTypeAtLocation(result))
+          .some(type => tsutils.isTypeFlagSet(type, ts.TypeFlags.Number)),
+      );
+
+      function isTrusted(type: ts.Type): boolean {
+        return !(
+          hasNumberOperand &&
+          type.isNumberLiteral() &&
+          type.value === 0
+        );
+      }
+
+      return {
+        nested: (type, typeNode) =>
+          isTrusted(type) &&
+          !(dependsOnReturnType && isLiteralContext(typeNode)),
+        returned: type => keepsReturned && isTrusted(type),
+      };
     }
 
     function hasBaseClassMember(
@@ -796,15 +1147,21 @@ export default createRule({
       );
     }
 
-    /**
-     * A setter parameter without a type annotation takes the return type of
-     * the getter, so that type also describes what can be assigned.
-     */
-    function hasSetterTypedByGetter(
-      getterNode: TSESTree.MethodDefinition | TSESTree.Property,
+    /** Whether a function is the getter of a property with such a setter. */
+    function hasSetter(
+      node: FunctionNode,
+      test: (setter: ts.SetAccessorDeclaration) => boolean,
     ): boolean {
+      if (
+        (node.parent.type !== AST_NODE_TYPES.MethodDefinition &&
+          node.parent.type !== AST_NODE_TYPES.Property) ||
+        node.parent.kind !== 'get'
+      ) {
+        return false;
+      }
+
       const getterTsNode = services.esTreeNodeToTSNodeMap.get(
-        getterNode,
+        node.parent,
       ) as ts.GetAccessorDeclaration;
 
       return (
@@ -812,8 +1169,7 @@ export default createRule({
           .getSymbolAtLocation(getterTsNode.name)
           ?.declarations?.some(
             declaration =>
-              ts.isSetAccessorDeclaration(declaration) &&
-              declaration.parameters.every(parameter => parameter.type == null),
+              ts.isSetAccessorDeclaration(declaration) && test(declaration),
           ) === true
       );
     }
@@ -848,11 +1204,12 @@ export default createRule({
         }
       }
 
+      // A setter parameter without a type annotation takes the return type of
+      // the getter, so that type also describes what can be assigned.
       if (
-        (node.parent.type === AST_NODE_TYPES.MethodDefinition ||
-          node.parent.type === AST_NODE_TYPES.Property) &&
-        node.parent.kind === 'get' &&
-        hasSetterTypedByGetter(node.parent)
+        hasSetter(node, setter =>
+          setter.parameters.every(parameter => parameter.type == null),
+        )
       ) {
         return true;
       }
@@ -876,19 +1233,28 @@ export default createRule({
       const typeNode = node.async
         ? getPromisedTypeNode(returnType)
         : returnType;
-      // Only a union member can be reported.
       if (
         typeNode == null ||
-        !containsUnion(typeNode) ||
+        !containsCheckedType(typeNode) ||
         shouldSkipFunction(node)
       ) {
         return;
       }
 
-      const returnedTypes = getReturnedTypes(node, typeNode);
-      if (returnedTypes != null) {
-        checkTypeNode(typeNode, returnedTypes, node.async);
+      const returned = getReturnedTypes(node, typeNode);
+      if (returned == null) {
+        return;
       }
+
+      checkTypeNode(
+        typeNode,
+        returned.types,
+        node.async,
+        // A getter and its setter usually share one type, as a property does.
+        checkWiderTypes === true && !hasSetter(node, () => true)
+          ? getLiteralTests(returned.expressions, returned.types, node.async)
+          : undefined,
+      );
     }
 
     return defineRuleListener({

@@ -16,7 +16,10 @@ This rule reports a union constituent in a return type when the function would s
 Literal types satisfy their corresponding primitive types, so returning `'ready'` satisfies a `string` constituent.
 A function that can reach the end of its body without returning a value needs `undefined` or `void`.
 
-Besides the return type itself, the rule checks unions in these positions inside it:
+The rule also reports `string`, `number`, `bigint`, `boolean`, and `object` when every returned expression has a narrower type.
+See [`checkWiderTypes`](#checkwidertypes).
+
+Besides the return type itself, the rule checks these positions inside it:
 
 - the type argument of the `Promise` that an async function returns
 - an array or tuple element type
@@ -70,6 +73,66 @@ function getUser(): { readonly name: string } {
 </TabItem>
 </Tabs>
 
+## Options
+
+### `checkWiderTypes`
+
+{/* insert option description */}
+
+The rule compares the return type with the type that TypeScript would infer without it.
+TypeScript widens the type of a single returned literal: a function that only returns `'ready'` returns `string`, so the rule does not report `string` there.
+It reports `string` when TypeScript would infer a union of literal types, or a literal type that it does not widen, such as the type of `'ready' as const` or of a parameter of type `'ready'`.
+
+<Tabs>
+<TabItem value="❌ Incorrect">
+
+```ts option='{ "checkWiderTypes": true }'
+function getStatus(loading: boolean): string {
+  return loading ? 'loading' : 'idle';
+}
+
+function getCode(ok: boolean): number {
+  return ok ? 200 : 404;
+}
+
+function getLabel(visible: boolean): string | null {
+  return visible ? 'shown' : null;
+}
+
+function getOptions(): object {
+  return { retry: true };
+}
+```
+
+</TabItem>
+<TabItem value="✅ Correct">
+
+```ts option='{ "checkWiderTypes": true }'
+function getStatus(loading: boolean): 'loading' | 'idle' {
+  return loading ? 'loading' : 'idle';
+}
+
+function getCode(ok: boolean): 200 | 404 {
+  return ok ? 200 : 404;
+}
+
+function getLabel(visible: boolean): 'shown' | null {
+  return visible ? 'shown' : null;
+}
+
+function getOptions(): { retry: boolean } {
+  return { retry: true };
+}
+
+// TypeScript infers `string` for this function as well.
+function getName(): string {
+  return 'name';
+}
+```
+
+</TabItem>
+</Tabs>
+
 ## Limitations
 
 This rule only checks unions that are written in the return type annotation.
@@ -80,6 +143,10 @@ It skips a property that is not `readonly`, because the callers of the function 
 A type argument of a class or an interface is only compared with returned values of that class or interface, or of one that extends it.
 Other returned values, such as an object literal returned for a generic interface, are not compared.
 As exceptions, `Array`, `ReadonlyArray`, and `ArrayLike` are also compared with returned arrays and tuples, and `PromiseLike` with returned promises.
+
+With `checkWiderTypes`, the rule does not report `number` for `count && 1`, which TypeScript types as `0 | 1` but which also evaluates to `NaN`.
+It does not report a type inside an object or array literal that is only a literal type because of the return type, such as `true` in `[true]` for a `[boolean]` return type.
+It does not check a getter that has a setter.
 
 The rule does not report when a returned expression is `any` or `unknown`.
 It also does not report when TypeScript infers the type of a returned expression from the return type, as it does for `[]` or `new Set()`.

@@ -18,14 +18,17 @@ function getValue(): string {
   return 'value';
 }
     `,
-    `
+    {
+      code: `
 function getValue(flag: boolean): string | null {
   if (flag) {
     return null;
   }
   return 'value';
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 function getValue<T extends string | null>(value: T): string | null {
   return value;
@@ -37,7 +40,8 @@ function getValues<T extends string | null>(value: T): (string | null)[] {
   return values;
 }
     `,
-    `
+    {
+      code: `
 function getValue<T>(
   flag: boolean,
 ): (T extends unknown ? undefined : never) | string {
@@ -46,7 +50,9 @@ function getValue<T>(
   }
   return;
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 function getValue(flag: boolean): \`value-\${string}\` | 'fallback' {
   return flag ? 'value-ready' : 'fallback';
@@ -97,21 +103,27 @@ function getValue(): string | 'value' {
   return value;
 }
     `,
-    `
+    {
+      code: `
 function getValue(flag: boolean): 'ready' | 'idle' | string | null {
   return flag ? 'ready' : null;
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 function getValue(): 'ready' | string | null {
   return null;
 }
     `,
-    `
+    {
+      code: `
 function getValue(flag: boolean): true | boolean | null {
   return flag ? false : null;
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 type BooleanResult = boolean | 'fallback';
 function getValue(flag: boolean): true | BooleanResult | null {
@@ -527,13 +539,16 @@ function getValue(): string | null {
   return JSON.parse('"value"');
 }
     `,
-    `
+    {
+      code: `
 function getValue(flag: boolean): string | undefined {
   if (flag) {
     return 'value';
   }
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 class Values {
   getValue(): string;
@@ -695,14 +710,17 @@ const field = {
   },
 };
     `,
-    `
+    {
+      code: `
 async function getValue(flag: boolean): Promise<string | null> {
   if (flag) {
     return 'value';
   }
   return null;
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 type Swapped<Value, Key> = Map<Key, Value>;
 declare const values: Map<string, string | null>;
@@ -791,22 +809,28 @@ function getValue(): string | null {
   return fail();
 }
     `,
-    `
+    {
+      code: `
 function getValue(flag: boolean): string | void {
   if (flag) {
     return 'value';
   }
   return;
 }
-    `,
-    `
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
+    {
+      code: `
 function getValue(flag: boolean): string | undefined {
   if (flag) {
     return;
   }
   return 'value';
 }
-    `,
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
     `
 type TextValue = string;
 function getValue(): string | TextValue {
@@ -987,6 +1011,7 @@ function createValue(flag: boolean): { readonly untyped } | string {
           tsconfigRootDir: path.join(rootDir, 'unstrict'),
         },
       },
+      options: [{ checkWiderTypes: false }],
     },
   ],
   invalid: [
@@ -1121,6 +1146,7 @@ class Derived extends Base {
           messageId: 'unnecessaryType',
         },
       ],
+      options: [{ checkWiderTypes: false }],
     },
     {
       code: `
@@ -1972,6 +1998,14 @@ function getValue(): string | null {
       `,
       errors: [
         {
+          column: 22,
+          data: { types: '"value"' },
+          endColumn: 28,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+        {
           column: 31,
           endColumn: 35,
           endLine: 3,
@@ -2005,6 +2039,14 @@ function getValue(): string | null {
 }
       `,
       errors: [
+        {
+          column: 22,
+          data: { types: '"value"' },
+          endColumn: 28,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
         {
           column: 31,
           endColumn: 35,
@@ -2871,6 +2913,928 @@ function install(): PromiseConstructor | null {
           endLine: 3,
           line: 3,
           messageId: 'unnecessaryType',
+        },
+      ],
+    },
+  ],
+});
+
+ruleTester.run('no-misleading-return-type', rule, {
+  valid: [
+    // TypeScript widens a single returned literal type.
+    `
+function getValue(): number {
+  return -1;
+}
+    `,
+    `
+function getValue(): boolean {
+  return true;
+}
+    `,
+    `
+function getValue(flag: boolean): string {
+  if (flag) {
+    return 'value';
+  }
+  return 'value';
+}
+    `,
+    `
+const mode = 'dark';
+function getMode(): string {
+  return mode;
+}
+    `,
+    `
+class Unit {
+  readonly kind = 'unit';
+  getKind(): string {
+    return this.kind;
+  }
+}
+    `,
+    `
+class Unit {
+  readonly kind = 'unit';
+}
+function getKind(unit: Unit, key: 'kind'): string {
+  return unit[key];
+}
+    `,
+    `
+declare function identity<T>(value: T): T;
+function getMode(): string {
+  return identity('dark');
+}
+    `,
+    `
+function getMode(mode: string): string {
+  if (mode === 'dark') {
+    return mode;
+  }
+  throw new Error();
+}
+    `,
+    `
+function getLabel(label: ''): string {
+  return label || 'none';
+}
+    `,
+    // Without strictNullChecks, null does not keep the literal type.
+    {
+      code: `
+function getValue(flag: boolean): string {
+  return flag ? 'value' : null;
+}
+      `,
+      languageOptions: {
+        parserOptions: {
+          tsconfigRootDir: path.join(rootDir, 'unstrict'),
+        },
+      },
+    },
+    // A returned type is not narrower.
+    `
+function getLabel(flag: boolean, label: string): string {
+  return flag ? 'none' : label;
+}
+    `,
+    `
+function isReady(flag: boolean): boolean {
+  if (flag) {
+    return true;
+  }
+  return false;
+}
+    `,
+    `
+enum Color {
+  Red,
+  Green,
+}
+function getColor(flag: boolean): number {
+  return flag ? Color.Red : Color.Green;
+}
+    `,
+    `
+declare const id: \`id-\${number}\`;
+function getId(): string {
+  return id;
+}
+    `,
+    `
+function getValue<T extends string>(value: T): string {
+  return value;
+}
+    `,
+    // `count && 1` has the type `0 | 1`, but it also evaluates to NaN.
+    `
+function getCount(count: number): number {
+  return count && 1;
+}
+    `,
+    `
+function getOptions(): object {
+  return {};
+}
+    `,
+    `
+function getOptions(flag: boolean): object {
+  return flag ? {} : { retry: true };
+}
+    `,
+    `
+function getOptions(options: object): object {
+  return options;
+}
+    `,
+    `
+function getOptions<T extends object>(options: T): object {
+  return options;
+}
+    `,
+    // The return type is what keeps the literal types in these.
+    `
+function getPair(): [boolean, string] {
+  return [true, 'value'];
+}
+    `,
+    `
+function getResult(): { readonly ok: boolean } {
+  return { ok: true };
+}
+    `,
+    `
+declare function box<T>(value: T): { readonly value: T };
+function getBox(): { readonly value: boolean } {
+  return box(true);
+}
+    `,
+    `
+function getResult<T extends number>(value: T): { readonly code: number | T } {
+  return { code: 200 };
+}
+    `,
+    // TypeScript widens these literal types inside the returned type.
+    `
+function getConfig(): { readonly mode: string } {
+  return { mode: 'dark' };
+}
+    `,
+    `
+function getModes(): readonly string[] {
+  return ['dark', 'light'];
+}
+    `,
+    `
+function getMode(): Promise<string> {
+  return Promise.resolve('dark');
+}
+    `,
+    // The callers can assign any string to a property that is not readonly.
+    `
+function getConfig(): { mode: string } {
+  return { mode: 'dark' } as const;
+}
+    `,
+    // Only types written in the return type are checked.
+    `
+type Mode = string;
+function getMode(flag: boolean): Mode {
+  return flag ? 'dark' : 'light';
+}
+    `,
+    // A getter and its setter usually share one type.
+    `
+class Store {
+  get status(): string {
+    return Math.random() > 0.5 ? 'loading' : 'idle';
+  }
+  set status(value: string) {}
+}
+    `,
+    `
+const getMode: (flag: boolean) => string = (flag): string =>
+  flag ? 'dark' : 'light';
+    `,
+    {
+      code: `
+function getStatus(loading: boolean): string {
+  return loading ? 'loading' : 'idle';
+}
+      `,
+      options: [{ checkWiderTypes: false }],
+    },
+  ],
+  invalid: [
+    {
+      code: `
+function getStatus(loading: boolean): string {
+  if (loading) {
+    return 'loading';
+  }
+  return 'idle';
+}
+      `,
+      errors: [
+        {
+          column: 39,
+          data: { types: '"loading" | "idle"' },
+          endColumn: 45,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getCode(ok: boolean): number {
+  return ok ? 200 : 404;
+}
+      `,
+      errors: [
+        {
+          column: 32,
+          data: { types: '200 | 404' },
+          endColumn: 38,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function compare(a: number, b: number): number {
+  if (a < b) {
+    return -1;
+  }
+  return a > b ? 1 : 0;
+}
+      `,
+      errors: [
+        {
+          column: 41,
+          data: { types: '-1 | 0 | 1' },
+          endColumn: 47,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getKind(value: unknown): string {
+  return typeof value;
+}
+      `,
+      errors: [
+        {
+          column: 35,
+          data: {
+            types:
+              '"bigint" | "boolean" | "function" | "number" | "object" | "string" | "symbol" | "undefined"',
+          },
+          endColumn: 41,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getSize(size: 1n | 2n): bigint {
+  return size;
+}
+      `,
+      errors: [
+        {
+          column: 34,
+          data: { types: '1n | 2n' },
+          endColumn: 40,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function isEnabled(enabled: true): boolean {
+  return enabled;
+}
+      `,
+      errors: [
+        {
+          column: 36,
+          data: { types: 'true' },
+          endColumn: 43,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getStatus(loading: boolean): string {
+  return loading ? 'loading' : 'idle';
+}
+      `,
+      errors: [
+        {
+          column: 39,
+          data: { types: '"idle" | "loading"' },
+          endColumn: 45,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+      languageOptions: {
+        parserOptions: {
+          tsconfigRootDir: path.join(rootDir, 'unstrict'),
+        },
+      },
+    },
+    // TypeScript does not widen these single literal types.
+    {
+      code: `
+function getMode(): string {
+  return 'dark' as const;
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: '"dark"' },
+          endColumn: 27,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+const mode = 'dark' as const;
+function getMode(): string {
+  return mode;
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: '"dark"' },
+          endColumn: 27,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getMode(flag: boolean, mode: 'dark'): string {
+  return flag ? 'dark' : mode;
+}
+      `,
+      errors: [
+        {
+          column: 48,
+          data: { types: '"dark"' },
+          endColumn: 54,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getMode(mode?: 'dark'): string {
+  return mode!;
+}
+      `,
+      errors: [
+        {
+          column: 34,
+          data: { types: '"dark"' },
+          endColumn: 40,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+declare function readMode(): 'dark';
+function getMode(): string {
+  return readMode();
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: '"dark"' },
+          endColumn: 27,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+const config = { mode: 'dark' } as const;
+function getMode(): string {
+  return config.mode;
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: '"dark"' },
+          endColumn: 27,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+const modes = ['dark', 'light'] as const;
+function getMode(): string {
+  return modes[0];
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: '"dark"' },
+          endColumn: 27,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+declare const modes: Record<string, 'dark'>;
+function getMode(): string {
+  return modes.current;
+}
+      `,
+      errors: [
+        {
+          column: 21,
+          data: { types: '"dark"' },
+          endColumn: 27,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getMode(modes: 'dark'[]): string {
+  return modes[0];
+}
+      `,
+      errors: [
+        {
+          column: 36,
+          data: { types: '"dark"' },
+          endColumn: 42,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+async function getMode(pending: Promise<'dark'>): Promise<string> {
+  return await pending;
+}
+      `,
+      errors: [
+        {
+          column: 59,
+          data: { types: '"dark"' },
+          endColumn: 65,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getMode(mode: string): string {
+  if (mode === 'dark' || mode === 'light') {
+    return mode;
+  }
+  throw new Error();
+}
+      `,
+      errors: [
+        {
+          column: 33,
+          data: { types: '"dark" | "light"' },
+          endColumn: 39,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getBit(bit: 0 | 1): number {
+  return bit && 1;
+}
+      `,
+      errors: [
+        {
+          column: 30,
+          data: { types: '0 | 1' },
+          endColumn: 36,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+async function getStatus(loading: boolean): Promise<string> {
+  return loading ? 'loading' : 'idle';
+}
+      `,
+      errors: [
+        {
+          column: 53,
+          data: { types: '"idle" | "loading"' },
+          endColumn: 59,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+class Store {
+  read = (loading: boolean): string => (loading ? 'loading' : 'idle');
+}
+      `,
+      errors: [
+        {
+          column: 30,
+          data: { types: '"idle" | "loading"' },
+          endColumn: 36,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+class Store {
+  get status(): string {
+    return Math.random() > 0.5 ? 'loading' : 'idle';
+  }
+}
+      `,
+      errors: [
+        {
+          column: 17,
+          data: { types: '"idle" | "loading"' },
+          endColumn: 23,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    // A union member that is only returned as literals.
+    {
+      code: `
+function getLabel(flag: boolean): string | null {
+  return flag ? 'yes' : null;
+}
+      `,
+      errors: [
+        {
+          column: 35,
+          data: { types: '"yes"' },
+          endColumn: 41,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getLabel(flag: boolean): string | undefined {
+  if (flag) {
+    return 'yes';
+  }
+}
+      `,
+      errors: [
+        {
+          column: 35,
+          data: { types: '"yes"' },
+          endColumn: 41,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getValue(flag: boolean): string | number {
+  return flag ? 'one' : 1;
+}
+      `,
+      errors: [
+        {
+          column: 35,
+          data: { types: '"one"' },
+          endColumn: 41,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+        {
+          column: 44,
+          data: { types: '1' },
+          endColumn: 50,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getOptions(): object {
+  return { retry: true };
+}
+      `,
+      errors: [
+        {
+          column: 24,
+          data: { types: '{ retry: boolean; }' },
+          endColumn: 30,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getValues(): object {
+  return [1, 2];
+}
+      `,
+      errors: [
+        {
+          column: 23,
+          data: { types: 'number[]' },
+          endColumn: 29,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getValue<T extends { id: number }>(value: T): object {
+  return value;
+}
+      `,
+      errors: [
+        {
+          column: 56,
+          data: { types: 'T' },
+          endColumn: 62,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getOptions(flag: boolean): object | null {
+  return flag ? { retry: true } : null;
+}
+      `,
+      errors: [
+        {
+          column: 37,
+          data: { types: '{ retry: boolean; }' },
+          endColumn: 43,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    // Types inside the return type.
+    {
+      code: `
+function getMode(pending: Promise<'dark'>): Promise<string> {
+  return pending;
+}
+      `,
+      errors: [
+        {
+          column: 53,
+          data: { types: '"dark"' },
+          endColumn: 59,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getModes(): readonly string[] {
+  return ['dark', 'light'] as const;
+}
+      `,
+      errors: [
+        {
+          column: 31,
+          data: { types: '"dark" | "light"' },
+          endColumn: 37,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getModes(modes: ('dark' | 'light')[]): string[] {
+  return modes;
+}
+      `,
+      errors: [
+        {
+          column: 49,
+          data: { types: '"dark" | "light"' },
+          endColumn: 55,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getCodes(codes: Map<'ok', 200>): Map<string, number> {
+  return codes;
+}
+      `,
+      errors: [
+        {
+          column: 47,
+          data: { types: '"ok"' },
+          endColumn: 53,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+        {
+          column: 55,
+          data: { types: '200' },
+          endColumn: 61,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getConfig(): { readonly mode: string } {
+  return { mode: 'dark' as const };
+}
+      `,
+      errors: [
+        {
+          column: 40,
+          data: { types: '"dark"' },
+          endColumn: 46,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getConfig(mode: 'dark' | 'light'): { readonly mode: string } {
+  return { mode };
+}
+      `,
+      errors: [
+        {
+          column: 62,
+          data: { types: '"dark" | "light"' },
+          endColumn: 68,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getResult(): { readonly ok: boolean } {
+  return { ok: true } as const;
+}
+      `,
+      errors: [
+        {
+          column: 38,
+          data: { types: 'true' },
+          endColumn: 45,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+async function getResult(
+  pending: Promise<{ readonly ok: true }>,
+): Promise<{ readonly ok: boolean }> {
+  return await pending;
+}
+      `,
+      errors: [
+        {
+          column: 27,
+          data: { types: 'true' },
+          endColumn: 34,
+          endLine: 4,
+          line: 4,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getResponse(): { readonly data: object } {
+  return { data: { id: 1 } };
+}
+      `,
+      errors: [
+        {
+          column: 42,
+          data: { types: '{ id: number; }' },
+          endColumn: 48,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+function getItems(): object[] {
+  return [{ id: 1 }];
+}
+      `,
+      errors: [
+        {
+          column: 22,
+          data: { types: '{ id: number; }' },
+          endColumn: 28,
+          endLine: 2,
+          line: 2,
+          messageId: 'widerType',
         },
       ],
     },
