@@ -179,6 +179,7 @@ class Machine {
 ```
 
 To avoid reporting on return types that may describe an external contract, the rule skips overload implementations, contextually typed functions and object methods, inherited or implemented class methods and function-valued fields, decorated members, and members in decorated classes.
+With `checkWiderTypes`, it does check a contextually typed function when the contextual type accepts any returned value, as `() => void` and `() => unknown` do.
 It skips a getter when the parameter of its setter has no type annotation, because that parameter takes the return type of the getter.
 It skips the members of an abstract class, and of a class that an `extends` or `implements` clause in the same file names, unless they are private, because a member that overrides one of them has to be assignable to it.
 It also skips generators.

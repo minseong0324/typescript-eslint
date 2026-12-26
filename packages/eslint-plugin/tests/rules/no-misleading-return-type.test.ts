@@ -3124,6 +3124,31 @@ class Store {
 const getMode: (flag: boolean) => string = (flag): string =>
   flag ? 'dark' : 'light';
     `,
+    // The type that the callback is checked against uses the returned value.
+    `
+declare function map<T, U>(items: T[], callback: (item: T) => U): U[];
+declare const modes: ('dark' | 'light')[];
+map(modes, (mode): string | null => mode);
+    `,
+    `
+declare function listen(listener: unknown): void;
+listen((mode: 'dark' | 'light'): string => mode);
+    `,
+    `
+declare const name: string;
+declare function register(handlers: Record<string, () => void>): void;
+register({
+  [name](): string | null {
+    return 'done';
+  },
+});
+    `,
+    `
+declare function listen(
+  listener: (() => void) | ((mode: 'dark') => string),
+): void;
+listen((mode: 'dark' | 'light'): string => mode);
+    `,
     {
       code: `
 function getStatus(loading: boolean): string {
@@ -3893,6 +3918,57 @@ function getConfig(): { theme: { mode: string } } {
           endLine: 2,
           line: 2,
           messageId: 'widerType',
+        },
+      ],
+    },
+    // Callbacks whose contextual type accepts any returned value.
+    {
+      code: `
+declare function consume<T>(callback: (value: T) => unknown): void;
+consume<'ready'>((value): 'ready' | 'pending' => value);
+      `,
+      errors: [
+        {
+          column: 37,
+          endColumn: 46,
+          endLine: 3,
+          line: 3,
+          messageId: 'unnecessaryType',
+        },
+      ],
+    },
+    {
+      code: `
+declare function listen(listener: (mode: 'dark' | 'light') => void): void;
+listen((mode): string => mode);
+      `,
+      errors: [
+        {
+          column: 16,
+          data: { types: '"dark" | "light"' },
+          endColumn: 22,
+          endLine: 3,
+          line: 3,
+          messageId: 'widerType',
+        },
+      ],
+    },
+    {
+      code: `
+declare function register(handlers?: { onDone(): void }): void;
+register({
+  onDone(): string | null {
+    return 'done';
+  },
+});
+      `,
+      errors: [
+        {
+          column: 22,
+          endColumn: 26,
+          endLine: 4,
+          line: 4,
+          messageId: 'unnecessaryType',
         },
       ],
     },

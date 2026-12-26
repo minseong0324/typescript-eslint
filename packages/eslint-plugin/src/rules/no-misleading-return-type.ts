@@ -1192,6 +1192,40 @@ export default createRule<Options, MessageIds>({
       );
     }
 
+    /**
+     * Whether every signature that a function is checked against returns
+     * `void`, `unknown` or `any`.
+     */
+    function acceptsAnyReturnedValue(
+      node: TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression,
+    ): boolean {
+      let contextualTypes = [services.getContextualType(node)];
+      if (node.parent.type === AST_NODE_TYPES.Property && node.parent.method) {
+        // A method is checked against a property of the type of its object.
+        const objectType = services.getContextualType(node.parent.parent);
+        const name = getStaticMemberAccessValue(node.parent, context);
+        contextualTypes =
+          objectType != null && typeof name === 'string'
+            ? tsutils
+                .unionConstituents(objectType)
+                .map(type => getTypeOfPropertyOfName(checker, type, name))
+            : [];
+      }
+      const signatures = contextualTypes.flatMap(type =>
+        type == null ? [] : tsutils.getCallSignaturesOfType(type),
+      );
+
+      return (
+        signatures.length > 0 &&
+        signatures.every(signature =>
+          tsutils.isTypeFlagSet(
+            signature.getReturnType(),
+            ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Void,
+          ),
+        )
+      );
+    }
+
     function shouldSkipFunction(node: FunctionNode): boolean {
       if (node.generator) {
         return true;
@@ -1230,6 +1264,12 @@ export default createRule<Options, MessageIds>({
         )
       ) {
         return true;
+      }
+
+      // The return type can be part of what a contextual type requires, unless
+      // that type accepts any returned value.
+      if (checkWiderTypes === true && acceptsAnyReturnedValue(node)) {
+        return false;
       }
 
       if (
